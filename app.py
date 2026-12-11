@@ -4,7 +4,7 @@ import json
 import os
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,7 +12,7 @@ from pathlib import Path
 from statistics import median
 from urllib.parse import parse_qs, urlsplit
 
-from live_listings import LiveListings
+from live_listings import LISTINGS_URL, LiveListings
 
 SOURCES = ("AutoScout24", "Autolina", "Comparis", "Tutti", "anibis")
 FRESH_MFK_DAYS = 365
@@ -326,12 +326,18 @@ def page(cars, demo, filters, live_status=None):
     if not results:
         summary = ("No live listings available. Try again shortly."
                    if live_status and not cars else "Adjust your filters to see more cars.")
+    source_actions = ""
+    if live_status:
+        source_actions = f'<a href="{LISTINGS_URL}">Open Comparis directly ↗</a>'
+        if cars:
+            source_actions += ' · <a href="/inventory.json" download>Download listing snapshot</a>'
+        source_actions = f'<p class="notice">{source_actions}</p>'
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Best Car Finder | Swiss used cars</title><style>{STYLE}</style></head>
 <body><header><div class="wrap hero"><p class="brand">BEST CAR FINDER</p>
 <h1>Find your next used car</h1><p>Find affordable Swiss used cars, including higher-mileage options.</p></div></header>
-<main class="wrap"><p class="notice"><strong>{mode}</strong><br>Sources represented: {sources}</p>
+<main class="wrap"><p class="notice"><strong>{mode}</strong><br>Sources represented: {sources}</p>{source_actions}
 <form method="get" action="/">{controls}
 <label>Fuel<select name="fuel">{fuel}</select></label>
 <label>Transmission<select name="transmission">{transmission}</select></label>
@@ -358,6 +364,13 @@ def handler_for(cars, demo, live=None):
             location = urlsplit(self.path)
             if location.path == "/healthz":
                 content, mime = "ok\n", "text/plain"
+            elif location.path == "/inventory.json" and live:
+                current_cars, _ = live()
+                if not current_cars:
+                    self.send_error(503, "No live inventory available")
+                    return
+                content = json.dumps([asdict(car) for car in current_cars])
+                mime = "application/json"
             elif location.path == "/":
                 try:
                     query = parse_qs(location.query, keep_blank_values=True, max_num_fields=24)
@@ -381,6 +394,8 @@ def handler_for(cars, demo, live=None):
             self.send_header("Content-Length", str(len(body)))
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Cache-Control", "no-store")
+            if location.path == "/inventory.json":
+                self.send_header("Content-Disposition", 'attachment; filename="comparis.json"')
             self.end_headers()
             self.wfile.write(body)
 

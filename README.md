@@ -26,9 +26,15 @@ python app.py --live
 Open http://127.0.0.1:8000. The first search page retrieves the public Comparis
 compact-car results page, then applies your filters and ranks up to five matching
 cars. The app checks for a fresh snapshot on the next request after five minutes.
-It shows when the snapshot was retrieved and keeps the last successful results
-if the next retrieval fails. If it has never loaded a live snapshot, it shows
-the source error without substituting demo cars.
+It shows when the snapshot was retrieved and saves the last successful results
+in `.carfinder-cache/comparis.json` in the launch directory. After a restart, the
+app can use that snapshot when the source is unavailable. The page identifies
+HTTP errors, connection failures, and unreadable results separately.
+
+If your machine has never retrieved a snapshot and cannot reach Comparis,
+download `comparis.json` using **Download listing snapshot** in a working live
+session. Save it in an `inventory` folder, then run
+`python app.py --inventory inventory`. This searches the saved listings offline.
 
 Live mode covers the listings embedded in that one Comparis page, not every
 listing in its marketplace. Comparis can carry ads from other marketplaces.
