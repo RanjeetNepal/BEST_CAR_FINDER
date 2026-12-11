@@ -17,6 +17,25 @@ python app.py
 Open http://127.0.0.1:8000. Demo mode uses synthetic listings and prices.
 The app has no external Python dependencies.
 
+## Search real listings from Comparis
+
+```sh
+python app.py --live
+```
+
+Open http://127.0.0.1:8000. The first search page retrieves the public Comparis
+compact-car results page, then applies your filters and ranks up to five matching
+cars. The app checks for a fresh snapshot on the next request after five minutes.
+It shows when the snapshot was retrieved and keeps the last successful results
+if the next retrieval fails. If it has never loaded a live snapshot, it shows
+the source error without substituting demo cars.
+
+Live mode covers the listings embedded in that one Comparis page, not every
+listing in its marketplace. Comparis can carry ads from other marketplaces.
+Where Comparis provides an original-ad redirect, the result opens the seller's
+listing through that link. Otherwise it opens the specific Comparis listing.
+The public search results do not include verified mechanical condition.
+
 ## Supply real listings
 
 Sources supported by the import format are AutoScout24, Autolina, Comparis,

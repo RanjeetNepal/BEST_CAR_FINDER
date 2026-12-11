@@ -12,6 +12,8 @@ from pathlib import Path
 from statistics import median
 from urllib.parse import parse_qs, urlsplit
 
+from live_listings import LiveListings
+
 SOURCES = ("AutoScout24", "Autolina", "Comparis", "Tutti", "anibis")
 FRESH_MFK_DAYS = 365
 DEFAULT_BUDGET = 9999
@@ -296,7 +298,7 @@ details{margin-top:17px;color:#466166}summary{cursor:pointer}
 """
 
 
-def page(cars, demo, filters):
+def page(cars, demo, filters, live_status=None):
     try:
         results = rank(cars, filters)
         error = ""
@@ -306,6 +308,7 @@ def page(cars, demo, filters):
     fuel = options({car.fuel for car in cars}, filters["fuel"], "Any fuel")
     transmission = options({car.transmission for car in cars}, filters["transmission"], "Any transmission")
     mode = "Demo inventory · Sample cars and prices" if demo else "Imported inventory · Listings as of the last import"
+    mode = escape(live_status or mode)
     sources = escape(", ".join(sorted({car.source for car in cars})) or "No listings")
     value_sort = " selected" if filters["sort"] == "value" else ""
     price_sort = " selected" if filters["sort"] == "price" else ""
@@ -319,8 +322,10 @@ def page(cars, demo, filters):
         )
     )
     cards = "".join(card(index, result, demo) for index, result in enumerate(results[:5], 1))
-    summary = (f"Showing {min(5, len(results))} of {len(results)} matching cars"
-               if results else "Adjust your filters to see more cars.")
+    summary = f"Showing {min(5, len(results))} of {len(results)} matching cars"
+    if not results:
+        summary = ("No live listings available. Try again shortly."
+                   if live_status and not cars else "Adjust your filters to see more cars.")
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Best Car Finder | Swiss used cars</title><style>{STYLE}</style></head>
@@ -347,7 +352,7 @@ and warranty add points. Cars with too few comparisons are listed afterward by p
 </main></body></html>"""
 
 
-def handler_for(cars, demo):
+def handler_for(cars, demo, live=None):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             location = urlsplit(self.path)
@@ -365,7 +370,8 @@ def handler_for(cars, demo):
                     filters["budget"] = str(DEFAULT_BUDGET)
                 if filters["sort"] not in ("economy", "price", "value"):
                     filters["sort"] = "economy"
-                content, mime = page(cars, demo, filters), "text/html"
+                current_cars, live_status = live() if live else (cars, None)
+                content, mime = page(unique_cars(current_cars), demo, filters, live_status), "text/html"
             else:
                 self.send_error(404)
                 return
@@ -385,13 +391,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=os.environ.get("PORT", "8000"))
-    parser.add_argument("--inventory", type=Path, help="Directory with normalized JSON exports")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--inventory", type=Path, help="Directory with normalized JSON exports")
+    source.add_argument("--live", action="store_true", help="Retrieve a public Comparis compact-car snapshot")
     args = parser.parse_args()
     try:
-        cars = load_inventory(args.inventory) if args.inventory is not None else demo_inventory()
+        cars = load_inventory(args.inventory) if args.inventory is not None else []
+        demo = not args.live and args.inventory is None
+        if demo:
+            cars = demo_inventory()
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    with ThreadingHTTPServer((args.host, args.port), handler_for(unique_cars(cars), args.inventory is None)) as server:
+    live = LiveListings(parse_car) if args.live else None
+    with ThreadingHTTPServer((args.host, args.port), handler_for(cars, demo, live)) as server:
         print(f"Best Car Finder is running at http://{args.host}:{server.server_port}", flush=True)
         try:
             server.serve_forever()
