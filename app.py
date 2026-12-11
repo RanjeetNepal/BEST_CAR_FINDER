@@ -5,7 +5,7 @@ import os
 import re
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,6 +14,9 @@ from urllib.parse import parse_qs, urlsplit
 
 SOURCES = ("AutoScout24", "Autolina", "Comparis", "Tutti", "anibis")
 FRESH_MFK_DAYS = 365
+DEFAULT_BUDGET = 9999
+CONDITION_STATUSES = ("unknown", "roadworthy", "needs_repair")
+ECONOMY_EVIDENCE_CHF = 50
 MAX_IMPORT_BYTES = 20 * 1024 * 1024
 
 
@@ -33,6 +36,7 @@ class Car:
     mfk: str = ""
     service_history: bool = False
     warranty_months: int = 0
+    condition_status: str = "unknown"
 
 
 def parse_car(row):
@@ -53,6 +57,8 @@ def parse_car(row):
         raise ValueError("Vehicle numbers outside supported range")
     if type(car.service_history) is not bool:
         raise ValueError("service_history must be true or false")
+    if car.condition_status not in CONDITION_STATUSES:
+        raise ValueError("condition_status must be unknown, roadworthy or needs_repair")
     if car.mfk:
         date.fromisoformat(car.mfk)
     if car.url:
@@ -84,21 +90,28 @@ def load_inventory(directory):
 def demo_inventory():
     cars = []
     models = (
-        ("Volkswagen", "Golf", "Life", "Petrol", "Automatic", 15500),
-        ("Toyota", "Yaris", "Comfort", "Hybrid", "Automatic", 13500),
-        ("Škoda", "Fabia", "Ambition", "Petrol", "Manual", 10500),
-        ("Hyundai", "Kona", "Vertex", "Electric", "Automatic", 17500),
+        ("Toyota", "Yaris", "Sol", 3600),
+        ("Honda", "Jazz", "Comfort", 4300),
+        ("Škoda", "Fabia", "Ambition", 3400),
+        ("Suzuki", "Swift", "GL", 4600),
     )
-    for group, (make, model, trim, fuel, transmission, base) in enumerate(models):
-        for index, adjustment in enumerate((-1800, -550, 0, 800, 1400)):
+    for group, (make, model, trim, base) in enumerate(models):
+        for index, adjustment in enumerate((-750, -300, 0, 500, 1300)):
+            status = "roadworthy" if index in (1, 2, 4) else "unknown"
             cars.append(Car(
                 SOURCES[(group + index) % len(SOURCES)], make, model, trim,
-                2021 + index % 2, 47000 + group * 3000 + index * 4500,
-                base + adjustment, fuel, transmission,
-                vehicle_id=f"demo-{group}-{index}", service_history=index % 2 == 0,
-                warranty_months=12 if index in (0, 3) else 0,
-                mfk=date.today().isoformat() if index in (0, 2) else "",
+                2010 + group + index % 2, 132000 + group * 16000 + index * 5800,
+                base + adjustment, "Petrol", "Manual",
+                vehicle_id=f"demo-{group}-{index}", service_history=index in (1, 2, 4),
+                warranty_months=6 if index == 4 else 0,
+                mfk=(date.today() - timedelta(days=90 + group * 30)).isoformat()
+                if index in (1, 2, 4) else "",
+                condition_status=status,
             ))
+    cars.append(Car(
+        "Tutti", "Fiat", "Panda", "Active", 2009, 192000, 900, "Petrol", "Manual",
+        vehicle_id="demo-repair", condition_status="needs_repair",
+    ))
     return cars
 
 
@@ -133,6 +146,13 @@ def estimate(car, peers):
 def quality_evidence(car):
     points = 0
     labels = []
+    if car.condition_status == "roadworthy":
+        points += 4
+        labels.append("Roadworthy per listing")
+    elif car.condition_status == "needs_repair":
+        labels.append("Repairs needed per listing")
+    else:
+        labels.append("Roadworthiness unreported")
     if car.mfk and 0 <= (date.today() - date.fromisoformat(car.mfk)).days <= FRESH_MFK_DAYS:
         points += 3
         labels.append("MFK within 12 months")
@@ -158,12 +178,16 @@ def rank(cars, filters):
     max_km = number(filters["km"], "Maximum mileage")
     year = number(filters["year"], "Earliest year")
     query = normalized(filters["q"])
+    mode = filters["sort"] or "economy"
     peers = defaultdict(list)
     for car in cars:
-        peers[cohort(car)].append(car)
+        if car.condition_status != "needs_repair":
+            peers[cohort(car)].append(car)
 
     results = []
     for car in cars:
+        if mode == "economy" and car.condition_status == "needs_repair":
+            continue
         if budget is not None and car.price > budget:
             continue
         if max_km is not None and car.km > max_km:
@@ -180,11 +204,16 @@ def rank(cars, filters):
         market, count = estimate(car, peers[cohort(car)])
         quality, evidence = quality_evidence(car)
         gap = 100 * (market - car.price) / market if market is not None else None
-        score = max(-50, min(50, gap)) + quality if gap is not None else None
+        if mode == "economy":
+            score = car.price - quality * ECONOMY_EVIDENCE_CHF
+        else:
+            score = max(-50, min(50, gap)) + quality if gap is not None else None
         results.append((car, market, count, score, evidence))
 
-    if filters["sort"] == "price":
+    if mode == "price":
         results.sort(key=lambda row: (row[0].price, row[0].km))
+    elif mode == "economy":
+        results.sort(key=lambda row: (row[3], row[0].price))
     else:
         results.sort(key=lambda row: (row[3] is None, -(row[3] or 0), row[0].price))
     return results
@@ -202,7 +231,7 @@ def options(choices, selected, default):
 
 
 def card(index, result):
-    car, market, count, score, evidence = result
+    car, market, count, _, evidence = result
     if market is None:
         benchmark = "Fewer than 3 comparable listings"
     else:
@@ -269,6 +298,7 @@ def page(cars, demo, filters):
     transmission = options({car.transmission for car in cars}, filters["transmission"], "Any transmission")
     mode = "Demo inventory · Sample cars and prices" if demo else "Imported inventory"
     sources = escape(", ".join(sorted({car.source for car in cars})) or "No listings")
+    value_sort = " selected" if filters["sort"] == "value" else ""
     price_sort = " selected" if filters["sort"] == "price" else ""
     controls = "".join(
         f'<label>{label}<input name="{name}" {attributes} value="{escape(filters[name], quote=True)}"></label>'
@@ -286,17 +316,22 @@ def page(cars, demo, filters):
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Best Car Finder | Swiss used cars</title><style>{STYLE}</style></head>
 <body><header><div class="wrap hero"><p class="brand">BEST CAR FINDER</p>
-<h1>Find your next used car</h1><p>Compare Swiss listings by asking price, specifications and value.</p></div></header>
+<h1>Find your next used car</h1><p>Find affordable Swiss used cars, including higher-mileage options.</p></div></header>
 <main class="wrap"><p class="notice"><strong>{mode}</strong><br>Sources represented: {sources}</p>
 <form method="get" action="/">{controls}
 <label>Fuel<select name="fuel">{fuel}</select></label>
 <label>Transmission<select name="transmission">{transmission}</select></label>
-<label>Sort by<select name="sort"><option value="value">Best value</option>
+<label>Sort by<select name="sort"><option value="economy">Economy shortlist</option>
+<option value="value"{value_sort}>Best market value</option>
 <option value="price"{price_sort}>Lowest price</option></select></label>
 <button type="submit">Find cars</button></form>{error}
 <section><h2>Your shortlist</h2><p class="summary">{summary}</p>{cards}</section>
-<details><summary>How best value is calculated</summary>
-<p>We compare each asking price with the median of at least three other listings with the
+<details><summary>How the rankings work</summary>
+<p>Economy shortlist starts with asking price, omits cars advertised as needing repairs,
+and gives a small ranking bonus for reported roadworthiness, recent MFK, service history
+and warranty. Mileage has no limit unless you set one. Condition details come from the
+listing. Confirm the car's condition with the seller or an independent inspection.</p>
+<p>For best market value, we compare each asking price with the median of at least three other listings with the
 same make, model, trim, fuel and transmission, within one model year and 25,000 km.
 The percentage below that median drives the score. Recent MFK, reported service history
 and warranty add points. Cars with too few comparisons are listed afterward by price.</p></details>
@@ -311,12 +346,16 @@ def handler_for(cars, demo):
                 content, mime = "ok\n", "text/plain"
             elif location.path == "/":
                 try:
-                    query = parse_qs(location.query, max_num_fields=24)
+                    query = parse_qs(location.query, keep_blank_values=True, max_num_fields=24)
                 except ValueError:
                     self.send_error(400, "Too many filters")
                     return
                 filters = {key: query.get(key, [""])[0][:100] for key in
                            ("q", "budget", "km", "year", "fuel", "transmission", "sort")}
+                if "budget" not in query:
+                    filters["budget"] = str(DEFAULT_BUDGET)
+                if filters["sort"] not in ("economy", "price", "value"):
+                    filters["sort"] = "economy"
                 content, mime = page(cars, demo, filters), "text/html"
             else:
                 self.send_error(404)

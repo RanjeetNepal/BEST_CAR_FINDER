@@ -3,6 +3,9 @@
 A Python web app for screening Swiss used-car listings. It shows up to five cars
 after filtering by make/model, CHF budget, mileage, year, fuel and transmission.
 
+The default Economy shortlist is capped at CHF 9,999 and has no mileage cap.
+Change the budget to set your own maximum, or clear it to search all prices.
+
 ## Launch locally
 
 Install Python 3.10 or newer, then run this from the repository root.
@@ -40,13 +43,16 @@ a JSON array formatted like the example below.
     "vehicle_id": "",
     "mfk": "2026-06-10",
     "service_history": true,
-    "warranty_months": 12
+    "warranty_months": 12,
+    "condition_status": "roadworthy"
   }
 ]
 ```
 
 Price is the full asking price in CHF. The URL, vehicle ID, MFK date, reported
-service history and warranty are optional. Use the same stable vehicle ID across
+service history, warranty and condition status are optional. Set condition status to
+`roadworthy` or `needs_repair` only when the listing explicitly reports it.
+Use `unknown` or omit the field when the condition is unreported. Use the same stable vehicle ID across
 sources only when the ads refer to the same physical car. The cheapest price for
 that vehicle is retained. Ads without an ID can be matched by exact URL or an
 identical record. Keep trim, fuel and transmission labels consistent across exports.
@@ -75,7 +81,13 @@ Store credentials in your environment or hosting secret manager.
 
 ## Ranking
 
-Lowest price sorts by asking price with mileage as a tie-breaker. Best value
+Economy shortlist prioritizes the asking price and hides listings marked
+`needs_repair`. Reported roadworthiness, recent MFK, service history and warranty
+can improve a listing's ranking. Mileage alone does not lower its score. The
+app uses the listing's claims, so verify condition independently.
+
+Lowest price includes repair listings and sorts by asking price with mileage as
+a tie-breaker. Best market value
 compares a car against at least three other listings for the same make, model,
 trim, fuel and transmission within one model year and 25,000 km. The percentage
 difference from the comparable median drives the score. Documented recent MFK,
