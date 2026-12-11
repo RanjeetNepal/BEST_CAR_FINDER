@@ -230,7 +230,7 @@ def options(choices, selected, default):
     )
 
 
-def card(index, result):
+def card(index, result, demo):
     car, market, count, _, evidence = result
     if market is None:
         benchmark = "Fewer than 3 comparable listings"
@@ -239,9 +239,16 @@ def card(index, result):
         relation = (f"{money(abs(difference))} {'below' if difference > 0 else 'above'}"
                     if difference else "At")
         benchmark = f"{relation} median · {count} comparable listings"
-    link = (f'<a href="{escape(car.url, quote=True)}" target="_blank" '
-            'rel="noopener noreferrer">Open listing ↗</a>') if car.url else ""
     title = escape(f"{car.make} {car.model}")
+    if car.url:
+        url = escape(car.url, quote=True)
+        source = escape(car.source)
+        title = f'<a class="vehicle-link" href="{url}">{title}</a>'
+        link = f'<a class="listing-link" href="{url}">View listing on {source} ↗</a>'
+    elif demo:
+        link = '<p class="link-status">Sample car · no seller listing</p>'
+    else:
+        link = '<p class="link-status">Listing URL missing from import</p>'
     specs = escape(f"{car.year} · {car.km:,} km · {car.fuel} · {car.transmission}")
     signals = escape(" · ".join(evidence)) if evidence else "No condition details reported"
     return f"""
@@ -280,6 +287,8 @@ article{display:grid;grid-template-columns:32px 1fr minmax(170px,auto);gap:15px;
 article p{margin:4px 0;font-size:.88rem}h3{margin:3px 0;font-size:1.2rem}
 small{font-size:.85rem;font-weight:500}.price{text-align:right}.price strong{font-size:1.24rem}
 a{color:#0b6452;font-size:.88rem;font-weight:650}.error{color:#9f2020}
+.vehicle-link{font:inherit;color:inherit;text-decoration-color:#458b7a;text-underline-offset:3px}
+.listing-link{display:inline-block;margin-top:5px}.link-status{color:#466166}
 details{margin-top:17px;color:#466166}summary{cursor:pointer}
 @media(max-width:720px){form{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:495px){.wrap{padding-left:15px;padding-right:15px}
@@ -296,7 +305,7 @@ def page(cars, demo, filters):
         error = f'<p class="error" role="alert">{escape(str(exc))}</p>'
     fuel = options({car.fuel for car in cars}, filters["fuel"], "Any fuel")
     transmission = options({car.transmission for car in cars}, filters["transmission"], "Any transmission")
-    mode = "Demo inventory · Sample cars and prices" if demo else "Imported inventory"
+    mode = "Demo inventory · Sample cars and prices" if demo else "Imported inventory · Listings as of the last import"
     sources = escape(", ".join(sorted({car.source for car in cars})) or "No listings")
     value_sort = " selected" if filters["sort"] == "value" else ""
     price_sort = " selected" if filters["sort"] == "price" else ""
@@ -309,7 +318,7 @@ def page(cars, demo, filters):
             ("year", "Earliest model year", 'type="number" min="0" max="999999999"'),
         )
     )
-    cards = "".join(card(index, result) for index, result in enumerate(results[:5], 1))
+    cards = "".join(card(index, result, demo) for index, result in enumerate(results[:5], 1))
     summary = (f"Showing {min(5, len(results))} of {len(results)} matching cars"
                if results else "Adjust your filters to see more cars.")
     return f"""<!doctype html>

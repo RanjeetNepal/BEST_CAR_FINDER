@@ -49,6 +49,10 @@ a JSON array formatted like the example below.
 ]
 ```
 
+Set `url` to the exact HTTPS page for the individual car ad. The car name and
+**View listing on [source]** link both open that URL. Imports without a URL show
+that the link is missing, and demo cars are labeled as samples.
+
 Price is the full asking price in CHF. The URL, vehicle ID, MFK date, reported
 service history, warranty and condition status are optional. Set condition status to
 `roadworthy` or `needs_repair` only when the listing explicitly reports it.
